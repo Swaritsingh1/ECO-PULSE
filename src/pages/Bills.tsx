@@ -4,7 +4,7 @@ import { PageHeader, SectionCard, EmptyState, StatCard } from '../components/sha
 import { DemoBadge } from '../components/common';
 import { energyService } from '../services/MockEnergyService';
 import { useData } from '../context/DataContext';
-import { formatINR } from '../lib/energy';
+import { formatINR, estimatedEnergyCharge } from '../lib/energy';
 import type { ElectricityBill } from '../lib/models';
 import { cn } from '../lib/utils';
 import {
@@ -133,7 +133,7 @@ export default function Bills() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard label="This cycle" value={`${unitsSoFar.toFixed(0)} units`} sub={`Day ${daysElapsed} of ${snap.daysInCycle}`} />
-        <StatCard label="Estimated so far" value={formatINR(snap.monthKwh * household.tariffRate)} sub={`at ${formatINR(household.tariffRate)}/unit`} />
+        <StatCard label="Estimated so far" value={formatINR(estimatedEnergyCharge(snap.monthKwh, household))} sub={`at ${formatINR(household.tariffRate)}/unit`} />
         <StatCard label="Projected bill" value={formatINR(energyService.projectBillForHousehold().projectedTotal)} sub="Run-rate estimate" />
         <StatCard label="Saved bills" value={String(bills.length)} sub="History" />
       </div>

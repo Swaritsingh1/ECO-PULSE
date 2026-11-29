@@ -35,15 +35,26 @@ export function analyzeEnergy(snapshot, message, history = []) {
   if (finite(h.tariffRate)) fact(`Configured flat electricity rate: ${money(h.tariffRate,h)} per kWh; tiered tariffs are applied when configured. Estimates exclude fixed charges and taxes unless explicitly itemized.`);
   if (finite(h.monthlyBudget)) fact(`Configured household monthly budget: ${money(h.monthlyBudget,h)}.`);
   const daily = snapshot.daily;
+  const completeDaily = daily.filter(d=>!snapshot.currentDate || d.date < snapshot.currentDate);
   if (daily.length) {
     const latest = daily.at(-1), prev = daily.at(-2);
-    fact(`Most recent modeled date ${latest.date}: ${fmt(latest.kwh)} kWh for a whole simulated day (not actual consumption so far today).`);
-    if (prev) {
-      fact(`Previous modeled date ${prev.date}: ${fmt(prev.kwh)} kWh.`);
+    fact(`Most recent modeled date ${latest.date}: ${fmt(latest.kwh)} kWh ${latest.date === snapshot.currentDate ? 'accumulated up to the current time (incomplete day)' : 'over the completed day'}.`);
+    if (prev) fact(`Previous modeled date ${prev.date}: ${fmt(prev.kwh)} kWh.`);
+    if (!snapshot.currentDate && prev) {
       const pct = percentageChange(latest.kwh, prev.kwh);
-      fact(`Today-vs-yesterday comparison: ${pct === null ? 'not available because the baseline is zero' : `${fmt(pct)}% change (positive means higher)`}.`);
+      if (pct !== null) fact(`Most recent completed day vs previous completed day: ${fmt(pct)}% change.`);
     }
-    const rolling = (n, offset = 0) => daily.slice(Math.max(0, daily.length - n - offset), daily.length - offset);
+    if (snapshot.comparison && snapshot.comparison.changePct !== null) {
+      const c = snapshot.comparison;
+      fact(`Comparable elapsed-hours baseline: today ${fmt(c.todayKwh)} kWh vs the mean of ${c.previousDays} previous completed days at the same elapsed time (${fmt(c.baselineKwh)} kWh), change ${fmt(c.changePct)}%.`);
+      if (c.rolling7Kwh !== null) fact(`Rolling 7-day same-hour historical mean: ${fmt(c.rolling7Kwh)} kWh.`);
+      if (c.rolling30Kwh !== null) fact(`Rolling 30-day same-hour historical mean: ${fmt(c.rolling30Kwh)} kWh.`);
+      if (c.weekChangePct !== null && finite(c.weekToDateKwh) && finite(c.weekBaselineKwh))
+        fact(`Week-to-date equivalent-time comparison: ${fmt(c.weekToDateKwh)} kWh vs same elapsed weekday-and-hour portion of ${c.previousWeeks} earlier calendar weeks, mean ${fmt(c.weekBaselineKwh)} kWh; change ${fmt(c.weekChangePct)}%.`);
+      if (c.monthChangePct !== null && finite(c.monthToDateKwh) && finite(c.monthBaselineKwh))
+        fact(`Month-to-date equivalent-time comparison: ${fmt(c.monthToDateKwh)} kWh vs same elapsed day-of-month-and-hour portion of ${c.previousMonths} earlier calendar months, mean ${fmt(c.monthBaselineKwh)} kWh; change ${fmt(c.monthChangePct)}%.`);
+    } else fact('There is not enough comparable historical data for a same-time day-over-day percentage comparison.');
+    const rolling = (n, offset = 0) => completeDaily.slice(Math.max(0, completeDaily.length - n - offset), completeDaily.length - offset);
     for (const n of [7, 30]) {
       const slice = rolling(n);
       if (slice.length === n) {
@@ -56,7 +67,7 @@ export function analyzeEnergy(snapshot, message, history = []) {
         }
       }
     }
-    if (daily.length >= 14) {
+    if (completeDaily.length >= 14) {
       const recent = sum(rolling(7).map(d=>d.kwh)), previous = sum(rolling(7,7).map(d=>d.kwh));
       const pct = percentageChange(recent,previous);
       fact(`Rolling most recent 7 days: ${fmt(recent)} kWh; preceding 7 days: ${fmt(previous)} kWh; change: ${pct === null ? 'undefined (zero baseline)' : fmt(pct)+'%'}; not calendar weeks.`);
@@ -69,8 +80,8 @@ export function analyzeEnergy(snapshot, message, history = []) {
     }
   } else fact('Historical daily readings unavailable; do not state a day, week or month usage value.');
 
-  if (snapshot.weekly.length) fact(`Existing EcoPulse weekly service (rolling 7-day blocks, oldest to newest): ${snapshot.weekly.map(p=>`${p.label}: ${fmt(p.kwh)} kWh`).join('; ')}.`);
-  if (snapshot.monthly.length) fact(`Existing EcoPulse monthly service (rolling 30-day blocks, oldest to newest): ${snapshot.monthly.map(p=>`${p.label}: ${fmt(p.kwh)} kWh`).join('; ')}. These are not calendar months.`);
+  if (snapshot.weekly.length) fact(`EcoPulse calendar-week totals (Monday to Sunday, newest week incomplete): ${snapshot.weekly.map(p=>`${p.label}: ${fmt(p.kwh)} kWh`).join('; ')}.`);
+  if (snapshot.monthly.length) fact(`EcoPulse calendar-month totals (current month incomplete): ${snapshot.monthly.map(p=>`${p.label}: ${fmt(p.kwh)} kWh`).join('; ')}.`);
 
   if (snapshot.appliances.length) {
     const detail = snapshot.appliances.map(a => {
@@ -79,7 +90,7 @@ export function analyzeEnergy(snapshot, message, history = []) {
       return { ...a, monthlyCost: cost, weeklyChange };
     });
     detail.sort((a,b) => (b.last30Kwh ?? -1) - (a.last30Kwh ?? -1));
-    for (const a of detail) fact(`Appliance ${a.name}: most recent 30 modeled days ${finite(a.last30Kwh) ? fmt(a.last30Kwh)+' kWh' : 'unavailable'}; modeled daily today ${finite(a.todayKwh) ? fmt(a.todayKwh)+' kWh' : 'unavailable'}; 30-day energy cost ${a.monthlyCost === null ? 'unavailable' : money(a.monthlyCost,h)}; most recent 7 days ${finite(a.last7Kwh) ? fmt(a.last7Kwh)+' kWh' : 'unavailable'} vs prior 7 days ${finite(a.previous7Kwh) ? fmt(a.previous7Kwh)+' kWh' : 'unavailable'} (${a.weeklyChange === null ? 'no valid percent comparison' : fmt(a.weeklyChange)+'% change'}); night-time 7-day load ${finite(a.night7Kwh) ? fmt(a.night7Kwh)+' kWh' : 'unavailable'}; rated ${a.ratedWattage ?? 'unknown'} W; configured use ${a.typicalHoursPerDay ?? 'unknown'} hr/day; ${a.enabled ? 'enabled' : 'disabled'}; in-site source label ${a.source}, but all present data is simulated.`);
+    for (const a of detail) fact(`Appliance ${a.name}: most recent 30 modeled days ${finite(a.last30Kwh) ? fmt(a.last30Kwh)+' kWh' : 'unavailable'}; modeled daily today ${finite(a.todayKwh) ? fmt(a.todayKwh)+' kWh' : 'unavailable'}; 30-day energy cost ${a.monthlyCost === null ? 'unavailable' : money(a.monthlyCost,h)}; most recent 7 completed days ${finite(a.last7Kwh) ? fmt(a.last7Kwh)+' kWh' : 'unavailable'} vs prior 7 days ${finite(a.previous7Kwh) ? fmt(a.previous7Kwh)+' kWh' : 'unavailable'} (${a.weeklyChange === null ? 'no valid percent comparison' : fmt(a.weeklyChange)+'% change'}); night-time 7-day load ${finite(a.night7Kwh) ? fmt(a.night7Kwh)+' kWh' : 'unavailable'}; rated ${a.ratedWattage ?? 'unknown'} W; configured use ${a.typicalHoursPerDay ?? 'unknown'} hr/day; ${a.enabled ? 'enabled' : 'disabled'}; in-site source label ${a.source}, but all present data is simulated.`);
     if (detail[0] && finite(detail[0].last30Kwh)) fact(`Highest modeled 30-day appliance is ${detail[0].name} with ${fmt(detail[0].last30Kwh)} kWh; highest means within available appliance records, not a meter-confirmed result.`);
     const weeklyAlerts = detail.filter(a=>a.weeklyChange !== null && a.weeklyChange > 20);
     if (weeklyAlerts.length) fact(`Appliance irregularity candidates from simple 7-day vs preceding 7-day rule (>20% increase): ${weeklyAlerts.map(a=>`${a.name}: +${fmt(a.weeklyChange)}%`).join('; ')}. These are not confirmed faults.`);
@@ -112,7 +123,7 @@ export function analyzeEnergy(snapshot, message, history = []) {
 
   if (snapshot.current) {
     const c = snapshot.current;
-    fact(`Current simulated sensor snapshot at ${c.timestamp}: instantaneous power ${finite(c.power) ? fmt(c.power)+' W' : 'unknown'}, voltage ${finite(c.voltage) ? fmt(c.voltage)+' V' : 'unknown'}, current ${finite(c.current) ? fmt(c.current)+' A' : 'unknown'}, power factor ${finite(c.powerFactor) ? fmt(c.powerFactor) : 'unknown'}. Source: ${c.source}. The modeled full-day energy field is not current-to-this-minute consumption.`);
+    fact(`Current simulated sensor snapshot at ${c.timestamp}: instantaneous power ${finite(c.power) ? fmt(c.power)+' W' : 'unknown'}, voltage ${finite(c.voltage) ? fmt(c.voltage)+' V' : 'unknown'}, current ${finite(c.current) ? fmt(c.current)+' A' : 'unknown'}, power factor ${finite(c.powerFactor) ? fmt(c.powerFactor) : 'unknown'}. Source: ${c.source}. The energy field is modeled cumulative consumption so far today, not a completed-day total.`);
   }
   if (snapshot.bills.length > 1) {
     const [latest,previous] = [...snapshot.bills].sort((a,b)=>b.periodEnd.localeCompare(a.periodEnd));

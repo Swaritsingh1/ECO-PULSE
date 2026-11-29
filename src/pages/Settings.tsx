@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Save, RotateCcw, Home as HomeIcon, Zap, Bell, Palette } from 'lucide-react';
 import { PageHeader, SectionCard } from '../components/shared';
 import { DemoBadge } from '../components/common';
 import { energyService } from '../services/MockEnergyService';
 import { useData } from '../context/DataContext';
 import { useToast } from '../hooks/use-toast';
+import { addDays, isoDate } from '../lib/energy';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Button } from '../components/ui/button';
@@ -38,6 +39,38 @@ export default function Settings() {
     defaultRange: localStorage.getItem('ecopulse:defaultRange') ?? '30',
   }));
   const [resetOpen, setResetOpen] = useState(false);
+  const [scenario, setScenario] = useState(energyService.getDemoScenario());
+  const [historicalDate, setHistoricalDate] = useState(isoDate(addDays(new Date(), -1)));
+  const [historicalKwh, setHistoricalKwh] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const [historicalOverrides, setHistoricalOverrides] = useState<{ date: string; kwh: number }[]>([]);
+  const [removedHistorical, setRemovedHistorical] = useState<string[]>([]);
+
+  const reloadHistory = async () => {
+    const [edits, removed] = await Promise.all([
+      energyService.getHistoricalOverrides(), energyService.getRemovedHistoricalDates(),
+    ]);
+    setHistoricalOverrides(edits);
+    setRemovedHistorical(removed);
+  };
+
+  useEffect(() => { void reloadHistory(); }, []);
+
+  const saveHistory = async () => {
+    const amount = Number(historicalKwh);
+    if (!historicalKwh.trim() || !Number.isFinite(amount) || amount < 0) {
+      setHistoryError('Enter a non-negative electricity consumption in kWh.');
+      return;
+    }
+    try {
+      await energyService.setHistoricalDailyTotal(historicalDate, amount);
+      setHistoryError('');
+      await reloadHistory();
+      refresh();
+      toast({ title: 'Historical demo record saved', description: 'Past records remain stable until you edit or remove them.' });
+    } catch (error) { setHistoryError(error instanceof Error ? error.message : 'Could not save the record.'); }
+  };
+
   const { toast } = useToast();
 
   const saveHousehold = async () => {
@@ -64,6 +97,7 @@ export default function Settings() {
     localStorage.setItem('ecopulse:alertBehaviour', String(alerts.behaviour));
     localStorage.setItem('ecopulse:alertNight', String(alerts.night));
     localStorage.setItem('ecopulse:defaultRange', alerts.defaultRange);
+    refresh();
     toast({ title: 'Alert preferences saved' });
   };
 
@@ -206,6 +240,69 @@ export default function Settings() {
           <p className="text-[13px] text-muted-foreground">
             Light/dark theme switches instantly from the sun/moon button in the top bar and is remembered on this device.
           </p>
+          <div className="space-y-2 rounded-md border p-3.5">
+            <Label htmlFor="demo-scenario">Demo electricity scenario</Label>
+            <select
+              id="demo-scenario" value={scenario}
+              onChange={async e => {
+                const next = e.target.value as 'normal' | 'high' | 'low';
+                await energyService.setDemoScenario(next);
+                setScenario(next);
+                refresh();
+                toast({ title: 'Demo scenario updated' });
+              }}
+              className="h-9 w-full rounded-md border bg-card px-2 text-sm"
+            >
+              <option value="normal">Normal household consumption</option>
+              <option value="high">High consumption (40% increase)</option>
+              <option value="low">Low consumption (35% decrease)</option>
+            </select>
+            <p className="text-xs text-muted-foreground">Changes today's and future simulated readings. Completed historical days are kept unchanged.</p>
+          </div>
+          <div className="space-y-3 rounded-md border p-3.5">
+            <p className="text-[13px] font-semibold">Historical demo records</p>
+            <p className="text-xs text-muted-foreground">
+              Add or override a completed day's consumption. Edited records are saved locally and keep the same hourly and appliance breakdown proportions.
+              Appliances and scenarios affect today and future simulated values, not recorded past days.
+            </p>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="history-date">Completed date</Label>
+                <Input id="history-date" type="date" max={isoDate(addDays(new Date(), -1))} value={historicalDate} onChange={e => setHistoricalDate(e.target.value)} className="w-40" />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="history-kwh">Energy (kWh)</Label>
+                <Input id="history-kwh" type="number" step="0.01" min={0} placeholder="e.g. 12.5" value={historicalKwh} onChange={e => setHistoricalKwh(e.target.value)} className="w-32" />
+              </div>
+              <Button size="sm" onClick={saveHistory}>Save record</Button>
+              <Button size="sm" variant="outline" onClick={async () => {
+                try {
+                  await energyService.removeHistoricalRecord(historicalDate);
+                  await reloadHistory(); refresh();
+                  setHistoryError(''); toast({ title: 'Historical record excluded' });
+                } catch (error) { setHistoryError(error instanceof Error ? error.message : 'Could not remove record.'); }
+              }}>Remove date</Button>
+            </div>
+            {historyError && <p role="alert" className="text-xs text-red-600">{historyError}</p>}
+            {historicalOverrides.slice(0, 6).map(record => (
+              <div key={record.date} className="flex items-center justify-between gap-2 text-xs">
+                <span>{record.date} · {record.kwh.toFixed(2)} kWh (custom)</span>
+                <Button size="sm" variant="ghost" onClick={async () => {
+                  await energyService.removeHistoricalOverride(record.date);
+                  await reloadHistory(); refresh();
+                }}>Restore generated value</Button>
+              </div>
+            ))}
+            {removedHistorical.slice(0, 6).map(date => (
+              <div key={date} className="flex items-center justify-between gap-2 text-xs">
+                <span>{date} · excluded from comparisons</span>
+                <Button size="sm" variant="ghost" onClick={async () => {
+                  await energyService.restoreHistoricalRecord(date);
+                  await reloadHistory(); refresh();
+                }}>Restore date</Button>
+              </div>
+            ))}
+          </div>
           <div className="rounded-md border border-amber2-200 bg-amber2-50 p-3.5">
             <p className="text-[13px] font-semibold text-amber2-900">Reset demo data</p>
             <p className="mt-0.5 text-xs leading-relaxed text-amber2-800">

@@ -4,7 +4,7 @@ import { Thermometer, Zap, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { PageHeader, SectionCard, StatCard, EmptyState } from '../components/shared';
 import { DemoBadge } from '../components/common';
 import { energyService } from '../services/MockEnergyService';
-import { formatKwh } from '../lib/energy';
+import { formatKwh, isoDate } from '../lib/energy';
 import { cn } from '../lib/utils';
 import type { GeneratedDay } from '../lib/energy';
 
@@ -22,13 +22,8 @@ export default function EnvironmentMonitor() {
       const dates = await energyService.getDailyTotals(28);
       const list: GeneratedDay[] = [];
       for (const d of dates) {
-        const hourly = await energyService.getHourlyTotal(d.date);
-        const byAp = await energyService.getHourlyByAppliance(d.date);
-        list.push({
-          ...d,
-          hourlyKwh: hourly,
-          hourlyByAppliance: byAp,
-        } as unknown as GeneratedDay);
+        const record = await energyService.getGeneratedDay(d.date);
+        if (record) list.push(record);
       }
       if (alive) setDays(list);
     })();
@@ -38,13 +33,14 @@ export default function EnvironmentMonitor() {
   }, []);
 
   const voltageData = useMemo(
-    () => days.map((d) => ({ label: d.date.slice(5), avg: d.avgVoltage, min: d.minVoltage, max: d.maxVoltage })),
+    () => days.filter(d => d.date < isoDate(new Date())).map((d) => ({ label: d.date.slice(5), avg: d.avgVoltage, min: d.minVoltage, max: d.maxVoltage })),
     [days],
   );
 
   const events = useMemo(() => {
     const out: { date: string; type: 'high' | 'low'; value: number }[] = [];
     for (const d of days) {
+      if (d.date >= isoDate(new Date())) continue;
       if (d.maxVoltage > highThreshold) out.push({ date: d.date, type: 'high', value: d.maxVoltage });
       if (d.minVoltage < lowThreshold) out.push({ date: d.date, type: 'low', value: d.minVoltage });
     }
@@ -70,13 +66,13 @@ export default function EnvironmentMonitor() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <StatCard
-          label="Average voltage (today)"
+          label="Modeled voltage (today)"
           value={latest ? `${latest.avgVoltage.toFixed(1)} V` : '—'}
           sub="Nominal service: ~230 V"
           icon={<Zap className="h-4 w-4" />}
         />
-        <StatCard label="High-voltage events (28d)" value={String(days.reduce((s, d) => s + (d.maxVoltage > highThreshold ? 1 : 0), 0))} sub={`Above ${highThreshold} V`} icon={<ShieldAlert className="h-4 w-4" />} tone={days.some((d) => d.maxVoltage > highThreshold) ? 'warn' : 'good'} />
-        <StatCard label="Low-voltage events (28d)" value={String(days.reduce((s, d) => s + (d.minVoltage < lowThreshold ? 1 : 0), 0))} sub={`Below ${lowThreshold} V`} icon={<ShieldAlert className="h-4 w-4" />} tone={days.some((d) => d.minVoltage < lowThreshold) ? 'warn' : 'good'} />
+        <StatCard label="High-voltage events (28d)" value={String(days.reduce((s, d) => s + (d.date < isoDate(new Date()) && d.maxVoltage > highThreshold ? 1 : 0), 0))} sub={`Above ${highThreshold} V`} icon={<ShieldAlert className="h-4 w-4" />} tone={days.some((d) => d.date < isoDate(new Date()) && d.maxVoltage > highThreshold) ? 'warn' : 'good'} />
+        <StatCard label="Low-voltage events (28d)" value={String(days.reduce((s, d) => s + (d.date < isoDate(new Date()) && d.minVoltage < lowThreshold ? 1 : 0), 0))} sub={`Below ${lowThreshold} V`} icon={<ShieldAlert className="h-4 w-4" />} tone={days.some((d) => d.date < isoDate(new Date()) && d.minVoltage < lowThreshold) ? 'warn' : 'good'} />
         <StatCard
           label="Indoor temperature"
           value="Unavailable"
@@ -88,7 +84,7 @@ export default function EnvironmentMonitor() {
       <SectionCard
         className="mt-5"
         title="Voltage variation"
-        description="Daily average, minimum and maximum simulated mains voltage"
+        description="Daily average, minimum and maximum simulated mains voltage on completed days"
         right={
           <div className="flex items-center gap-2 text-xs">
             <label className="flex items-center gap-1.5">

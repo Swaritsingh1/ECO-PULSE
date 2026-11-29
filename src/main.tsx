@@ -5,6 +5,8 @@ import App from './App.tsx';
 import './index.css';
 import { DataProvider } from './context/DataContext.tsx';
 
+document.documentElement.classList.toggle('dark', localStorage.getItem('ecopulse:theme') === 'dark');
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>

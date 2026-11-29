@@ -48,11 +48,14 @@ export default function Overview() {
   const [distData, setDistData] = useState<{ name: string; value: number }[]>([]);
   const [roomData, setRoomData] = useState<{ name: string; kwh: number }[]>([]);
   const [alerts, setAlerts] = useState<{ id: string; title: string; message: string; severity: string }[]>([]);
+  const [comparison, setComparison] = useState<Awaited<ReturnType<typeof energyService.getHistoricalComparison>> | null>(null);
 
   useEffect(() => {
     let alive = true;
     (async () => {
       setSnap(energyService.computeSnapshot());
+      const baseline = await energyService.getHistoricalComparison();
+      if (alive) setComparison(baseline);
       let data: { label: string; kwh: number }[];
       if (gran === 'daily') {
         const rows = await energyService.getDailyTotals(30);
@@ -68,21 +71,21 @@ export default function Overview() {
       }
       if (alive) setChartData(data.map((d) => ({ ...d, cost: d.kwh * household.tariffRate })));
 
-      // appliance distribution for this month
+      // Appliance distribution over the same readings shown in charts.
       const days = await energyService.getDailyTotals(30);
       const perAppliance = new Map<string, number>();
       for (const row of days) {
         const byAp = await energyService.getHourlyByAppliance(row.date);
-        for (const ap of appliances) {
-          const arr = byAp[ap.id];
-          if (arr) perAppliance.set(ap.id, (perAppliance.get(ap.id) ?? 0) + arr.reduce((a, b) => a + b, 0));
+        for (const [apId, arr] of Object.entries(byAp)) {
+          perAppliance.set(apId, (perAppliance.get(apId) ?? 0) + arr.reduce((a, b) => a + b, 0));
         }
       }
       if (alive) {
         setDistData(
-          appliances
-            .map((ap) => ({ name: ap.name, value: perAppliance.get(ap.id) ?? 0 }))
-            .sort((a, b) => b.value - a.value),
+          [
+            ...appliances.map((ap) => ({ name: ap.name, value: perAppliance.get(ap.id) ?? 0 })),
+            { name: 'Historical / unassigned', value: [...perAppliance.entries()].filter(([id]) => !appliances.some(a => a.id === id)).reduce((sum,[,v]) => sum + v,0) },
+          ].filter(row => row.value > 0).sort((a, b) => b.value - a.value),
         );
       }
 
@@ -115,9 +118,9 @@ export default function Overview() {
   const wasteEstimate = distData.length ? distData.filter((d) => d.name.includes('Standby') || d.name.includes('Other')).reduce((s, d) => s + d.value, 0) * household.tariffRate : 0;
 
   const weekTrend = useMemo(() => {
-    if (gran !== 'daily' || chartData.length < 14) return undefined;
-    const last7 = chartData.slice(-7).reduce((s, d) => s + d.kwh, 0);
-    const prev7 = chartData.slice(-14, -7).reduce((s, d) => s + d.kwh, 0);
+    if (gran !== 'daily' || chartData.length < 15) return undefined;
+    const last7 = chartData.slice(-8, -1).reduce((s, d) => s + d.kwh, 0);
+    const prev7 = chartData.slice(-15, -8).reduce((s, d) => s + d.kwh, 0);
     if (!prev7) return undefined;
     return { pct: ((last7 - prev7) / prev7) * 100, label: 'vs previous week' };
   }, [gran, chartData]);
@@ -148,7 +151,7 @@ export default function Overview() {
           icon={<Wallet className="h-4 w-4" />}
         />
         <StatCard
-          label="Budget used"
+          label="Projected budget"
           value={snap ? `${Math.round(snap.budgetUtilization)}%` : '—'}
           sub={`of ${formatINR(household.monthlyBudget)} budget`}
           progressPct={snap?.budgetUtilization}
@@ -209,6 +212,19 @@ export default function Overview() {
           </ResponsiveContainer>
         </div>
       </SectionCard>
+
+      {comparison && (
+        <div className="mt-3 rounded-lg border bg-card px-4 py-3 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">Historical baseline (today, same elapsed hours): </span>
+          {comparison.previousDays > 0 && comparison.changePct !== null
+            ? `${formatKwh(comparison.todayKwh)} vs ${formatKwh(comparison.baselineKwh)} average of ${comparison.previousDays} previous completed days (${comparison.changePct >= 0 ? '+' : ''}${comparison.changePct.toFixed(1)}%).`
+            : 'Insufficient previous records for a meaningful comparison.'}
+          {comparison.rolling7Kwh !== null && <span> 7-day average: {formatKwh(comparison.rolling7Kwh)}.</span>}
+          {comparison.rolling30Kwh !== null && <span> 30-day average: {formatKwh(comparison.rolling30Kwh)}.</span>}
+          {comparison.weekChangePct !== null && <p className="mt-1">Week to date: {formatKwh(comparison.weekToDateKwh ?? 0)} vs the same elapsed portion of {comparison.previousWeeks} previous weeks ({comparison.weekChangePct >= 0 ? '+' : ''}{comparison.weekChangePct.toFixed(1)}%).</p>}
+          {comparison.monthChangePct !== null && <p className="mt-1">Month to date: {formatKwh(comparison.monthToDateKwh ?? 0)} vs the same elapsed portion of {comparison.previousMonths} previous months ({comparison.monthChangePct >= 0 ? '+' : ''}{comparison.monthChangePct.toFixed(1)}%).</p>}
+        </div>
+      )}
 
       {/* Distribution row */}
       <div className="mt-5 grid gap-4 lg:grid-cols-2">
@@ -282,7 +298,7 @@ export default function Overview() {
             {snap && snap.budgetUtilization > 80 && (
               <Observation
                 icon={<AlertTriangle className="h-4 w-4" />}
-                text={`You are approaching your monthly electricity budget — ${Math.round(snap.budgetUtilization)}% used with ${snap.daysRemaining} days left in this cycle.`}
+                text={`Your projected monthly bill is ${Math.round(snap.budgetUtilization)}% of budget, with ${snap.daysRemaining} days left in this cycle.`}
                 tone="warn"
               />
             )}
@@ -300,16 +316,21 @@ export default function Overview() {
             {wasteEstimate > 20 && (
               <SavingRow label="Reduce standby & other continuous loads" amount={wasteEstimate} />
             )}
-            {topAppliances[0] && <SavingRow label={`Run ${topAppliances[0].name} one hour less per day`} amount={(topAppliances[0].value / 30) * household.tariffRate} />}
-            <SavingRow label="Set AC to 26°C instead of 24°C" amount={household.tariffRate * 12} />
+            {topAppliances[0] && (() => {
+              const appliance = appliances.find(a => a.name === topAppliances[0].name);
+              return appliance && appliance.enabled && appliance.typicalHoursPerDay >= 1
+                ? <SavingRow label={`Run ${topAppliances[0].name} one hour less per day`} amount={appliance.ratedWattage / 1000 * 30 * household.tariffRate} />
+                : null;
+            })()}
+            {appliances.some(a => a.category === 'cooling' && a.enabled) && <SavingRow label="Set AC to 26°C instead of 24°C" amount={null} />}
             <div className="border-t pt-3">
+              <p className="mb-2 text-[11px] text-muted-foreground">Savings are illustrative upper bounds for the stated changes, not guaranteed reductions. No numeric AC setpoint saving is assumed.</p>
               <div className="flex items-center justify-between text-sm">
                 <span className="font-medium text-forest-900">Total potential</span>
                 <span className="font-bold text-forest-700">
                   {formatINR(
                     (wasteEstimate > 20 ? wasteEstimate : 0) +
-                      (topAppliances[0] ? (topAppliances[0].value / 30) * household.tariffRate : 0) +
-                      household.tariffRate * 12,
+                      (topAppliances[0] ? (appliances.find(a => a.name === topAppliances[0].name)?.ratedWattage ?? 0) / 1000 * 30 * household.tariffRate : 0),
                   )}
                   /mo
                 </span>
@@ -336,10 +357,14 @@ export default function Overview() {
                     a.severity === 'critical' ? 'bg-red-500' : a.severity === 'warning' ? 'bg-amber2-500' : 'bg-forest-500',
                   )}
                 />
-                <div>
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-forest-950 dark:text-forest-50">{a.title}</p>
                   <p className="text-xs text-muted-foreground">{a.message}</p>
                 </div>
+                <button className="shrink-0 text-[11px] text-muted-foreground underline hover:text-foreground" onClick={async () => {
+                  await energyService.acknowledgeAlert(a.id);
+                  setAlerts(await energyService.getAlerts());
+                }}>Dismiss</button>
               </li>
             ))}
           </ul>
@@ -367,11 +392,11 @@ function Observation({ icon, text, tone }: { icon: React.ReactNode; text: string
   );
 }
 
-function SavingRow({ label, amount }: { label: string; amount: number }) {
+function SavingRow({ label, amount }: { label: string; amount: number | null }) {
   return (
     <div className="flex items-start justify-between gap-3">
       <span className="text-[13px] leading-snug text-foreground">{label}</span>
-      <span className="shrink-0 text-sm font-semibold text-forest-700">{formatINR(Math.max(0, amount))}</span>
+      <span className="shrink-0 text-sm font-semibold text-forest-700">{amount === null ? 'Not quantified' : formatINR(Math.max(0, amount))}</span>
     </div>
   );
 }

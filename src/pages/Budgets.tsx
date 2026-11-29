@@ -4,7 +4,7 @@ import { PageHeader, SectionCard, EmptyState } from '../components/shared';
 import { DemoBadge } from '../components/common';
 import { energyService } from '../services/MockEnergyService';
 import { useData } from '../context/DataContext';
-import { APPLIANCE_CATEGORY_LABELS, formatINR } from '../lib/energy';
+import { APPLIANCE_CATEGORY_LABELS, formatINR, estimatedBillTotal, estimatedEnergyCharge } from '../lib/energy';
 import type { ApplianceCategory, Budget } from '../lib/models';
 import { cn } from '../lib/utils';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
@@ -40,14 +40,26 @@ export default function Budgets() {
           const arr = byAp[ap.id];
           if (!arr) continue;
           const catKey = ap.category;
-          acc[catKey] = (acc[catKey] ?? 0) + (arr.reduce((a, b) => a + b, 0) * household.tariffRate);
+          acc[catKey] = (acc[catKey] ?? 0) + arr.reduce((a, b) => a + b, 0);
         }
       }
-      const runRate = snap.daysInCycle / Math.max(snap.daysElapsed, 1);
+      const now = new Date();
+      const elapsedDays = Math.max(.01, snap.daysElapsed - 1 + (now.getHours()*3600 + now.getMinutes()*60 + now.getSeconds())/86400);
+      const runRate = snap.daysInCycle / elapsedDays;
+      // Allocate shared tiered energy charges proportionally across categories.
+      // Fixed charges and tax stay in the household estimate, not the categories.
+      const categoryUnits = Object.values(acc).reduce((total, units) => total + units, 0);
+      const actualEnergyCharge = estimatedEnergyCharge(snap.monthKwh, household);
+      const projectedEnergyCharge = estimatedEnergyCharge(snap.monthKwh * runRate, household);
       const proj: Record<string, number> = {};
-      Object.entries(acc).forEach(([k, v]) => (proj[k] = v * runRate));
-      acc['household'] = Object.values(acc).reduce((a, b) => a + b, 0);
-      proj['household'] = Object.values(proj).reduce((a, b) => a + b, 0);
+      Object.entries(acc).forEach(([k, units]) => {
+        const share = categoryUnits > 0 ? units / categoryUnits : 0;
+        proj[k] = projectedEnergyCharge * share;
+        acc[k] = actualEnergyCharge * share;
+      });
+      acc['household'] = estimatedBillTotal(snap.monthKwh, household, 180 * (elapsedDays/snap.daysInCycle));
+      proj['household'] = energyService.projectBillForHousehold().projectedTotal;
+      // The household budget uses the complete projected bill. Category budgets use energy charges only.
       if (alive) {
         setSpend(acc);
         setProjected(proj);

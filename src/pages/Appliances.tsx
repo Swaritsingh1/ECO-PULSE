@@ -24,7 +24,7 @@ import { useToast } from '../hooks/use-toast';
 type SortKey = 'name' | 'cost' | 'units' | 'wattage';
 
 export default function Appliances() {
-  const { appliances, rooms, refresh } = useData();
+  const { appliances, rooms, household, refresh } = useData();
   const [search, setSearch] = useState('');
   const [roomFilter, setRoomFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('cost');
@@ -38,8 +38,8 @@ export default function Appliances() {
       .filter((ap) => ap.name.toLowerCase().includes(search.toLowerCase()))
       .filter((ap) => roomFilter === 'all' || ap.roomId === roomFilter)
       .map((ap) => {
-        const dailyKwh = (ap.ratedWattage * ap.typicalHoursPerDay) / 1000;
-        return { ...ap, dailyKwh, monthlyKwh: dailyKwh * 30, monthlyCost: dailyKwh * 30 * energyService.getHouseholdSync().tariffRate };
+        const dailyKwh = ap.enabled ? (Math.max(0, ap.ratedWattage) * Math.min(24, Math.max(0,ap.typicalHoursPerDay))) / 1000 : 0;
+        return { ...ap, dailyKwh, monthlyKwh: dailyKwh * 30, monthlyCost: dailyKwh * 30 * household.tariffRate };
       });
     list.sort((a, b) => {
       switch (sortKey) {
@@ -54,7 +54,7 @@ export default function Appliances() {
       }
     });
     return list;
-  }, [appliances, search, roomFilter, sortKey]);
+  }, [appliances, search, roomFilter, sortKey, household.tariffRate]);
 
   const roomName = (id: string) => rooms.find((r) => r.id === id)?.name ?? '—';
 

@@ -87,6 +87,8 @@ From project root:
 ```powershell
 npm run typecheck
 npm run build
+npm run lint
+npm test
 ```
 
 ## Architecture
@@ -127,7 +129,7 @@ best effort rather than a guaranteed semantic filter.
 - Electricity terminology from the existing Electricity Guide and explanations of the EcoPulse navigation/pages
 - Follow-up questions using up to 8 recent chat turns
 
-Notes: The existing mock generator fills the **whole modeled day** including later hours, so “today” is not a physical meter reading up to the current minute. “Week” means rolling 7 days, and “month” in AI comparisons means rolling 30 days. Historical stored bills may be older than the present date. Tiered tariff calculations are supported for household energy charges when configured; per-appliance allocations and extra fixed charges are approximate unless supported by the stored bill.
+Notes: Today's simulated kWh is accumulated through the current local hour, never including future hours. This is still **simulated**, not an actual ESP32 or meter reading. Week and month charts use calendar weeks and months (the current period is incomplete). Explicit rolling 7-day and 30-day analysis uses completed days, while the daily, weekly, and monthly baseline comparisons use equivalent elapsed-time portions from prior periods. Historical stored bills may be older than today. Tiered tariff calculations are supported for household energy charges when configured; per-appliance cost allocation and extra fixed charges remain estimates.
 
 ### Configuration
 
@@ -155,6 +157,14 @@ For an externally hosted API, `VITE_AI_API_BASE` can point to your HTTPS REST en
 ### Bolt cloud preview limitation
 
 Bolt's hosted preview cannot directly access Ollama on your personal laptop's `localhost`. You can use Bolt to edit the exported code, but to test a true Qwen reply you must run the app and backend locally as above, or configure a separately hosted and appropriately secured Ollama and authenticated backend. **No AI response is mocked or fabricated to make Bolt's preview appear functional.**
+
+## Simulated data controls and history
+
+The **Settings > Display & data** section now lets you choose Normal, High (+40%), or Low (-35%) consumption, set a completed day's total kWh, exclude an old daily record, restore excluded dates, and remove manual overrides. Existing **Appliances**, **Rooms**, **Settings**, and **Budgets** screens still edit the relevant configuration. Use the existing **Reset demo data** button to restore defaults (chat and locally saved demo data are also cleared).
+
+Completed historical records are generated deterministically and stored in your browser. Later appliance changes or scenario changes **do not rewrite completed days**. Current-day and future simulated readings use the latest configuration. The initial history contains 119 completed days; older days are generated and then frozen on first request. Custom historical totals proportionally scale stored hourly/appliance readings. Dates omitted using the history controls are excluded from analysis. The demo does not support live multi-device synchronization or actual sensor input.
+
+For the source audit, fixes, known limitations, and test results, see `CHANGES_AND_TESTING.md`.
 
 ## Security and limitations
 

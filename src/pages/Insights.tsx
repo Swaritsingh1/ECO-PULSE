@@ -15,7 +15,7 @@ import { PageHeader, SectionCard } from '../components/shared';
 import { DemoBadge } from '../components/common';
 import { energyService } from '../services/MockEnergyService';
 import { useData } from '../context/DataContext';
-import { formatINR } from '../lib/energy';
+import { formatINR, isoDate } from '../lib/energy';
 import { detectPhantomLoads } from '../lib/insights';
 import { useEffect, useState } from 'react';
 
@@ -70,7 +70,8 @@ export default function Insights() {
   const [phantomTotal, setPhantomTotal] = useState(0);
 
   useEffect(() => {
-    energyService.getDailyTotals(14).then(async (days) => {
+    energyService.getDailyTotals(15).then(async (allDays) => {
+      const days = allDays.filter(d => d.date < isoDate(new Date()));
       const byAp = await Promise.all(days.map((d) => energyService.getHourlyByAppliance(d.date)));
       const genDays = days.map((d, i) => ({ ...d, hourlyByAppliance: byAp[i] }));
       const rows = detectPhantomLoads(appliances, genDays as never, household.tariffRate);

@@ -44,8 +44,9 @@ export default function Reports() {
 
   const dates = useMemo(() => {
     const out: string[] = [];
-    let d = new Date(from);
-    while (isoDate(d) <= to && out.length < 366) {
+    let d = new Date(`${from}T12:00:00`);
+    const today = isoDate(new Date());
+    while (!Number.isNaN(d.getTime()) && isoDate(d) <= to && isoDate(d) <= today && out.length < 366) {
       out.push(isoDate(d));
       d = addDays(d, 1);
     }
@@ -58,7 +59,9 @@ export default function Reports() {
     (async () => {
       const dailyTotals: { date: string; kwh: number }[] = [];
       const perAp = new Map<string, number>();
+      const removed = new Set(await energyService.getRemovedHistoricalDates());
       for (const date of dates) {
+        if (removed.has(date)) continue;
         const hourly = await energyService.getHourlyTotal(date);
         dailyTotals.push({ date, kwh: hourly.reduce((a, b) => a + b, 0) });
         const byAp = await energyService.getHourlyByAppliance(date);
@@ -72,11 +75,8 @@ export default function Reports() {
       } else if (kind === 'weekly') {
         const weeks = new Map<string, number>();
         for (const d of dailyTotals) {
-          const wk = d.date.slice(0, 4) + '-W' + Math.ceil((new Date(d.date).getDay() + new Date(d.date.slice(0, 4) as string).getDate()) / 7);
-          const weekStart = d.date;
-          void wk;
-          void weekStart;
-          const key = isoDate(addDays(new Date(d.date), -new Date(d.date).getDay()));
+          const day = new Date(`${d.date}T12:00:00`);
+          const key = isoDate(addDays(day, -((day.getDay() + 6) % 7)));
           weeks.set(key, (weeks.get(key) ?? 0) + d.kwh);
         }
         rows = [...weeks.entries()].map(([w, kwh]) => ({ 'Week starting': w, 'Units (kWh)': kwh.toFixed(1), 'Cost (INR)': Math.round(kwh * t) }));

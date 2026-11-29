@@ -41,7 +41,54 @@ export const formatKwh = (n: number): string => `${n.toFixed(1)} kWh`;
 export const formatW = (n: number): string =>
   n >= 1000 ? `${(n / 1000).toFixed(2)} kW` : `${Math.round(n)} W`;
 
-export const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
+/** Use the user's local calendar day rather than UTC (which changes dates in India). */
+export const isoDate = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+export const sumEnergy = (hours: number[]): number => hours.reduce((sum, kwh) => sum + (Number.isFinite(kwh) ? kwh : 0), 0);
+
+/** All views of today use the same elapsed-time fraction of the current hour. */
+export function elapsedHourly(hours: number[], date: string, now = new Date()): number[] {
+  const today = isoDate(now);
+  if (date < today) return [...hours];
+  if (date > today) return hours.map(() => 0);
+  const hour = now.getHours();
+  const fraction = (now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000) / 3600;
+  return hours.map((v, h) => h < hour ? v : h === hour ? v * fraction : 0);
+}
+
+export function average(values: number[]): number | null {
+  return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+}
+
+/** Compare an observed period with only previous periods, never itself. */
+export function compareWithHistory(current: number, previous: number[]): { baseline: number; changePct: number | null; count: number } {
+  const baseline = average(previous);
+  return { baseline: baseline ?? 0, changePct: baseline === null || baseline <= 0 ? null : (current - baseline) / baseline * 100, count: previous.length };
+}
+
+/** Charges are estimates. Imported historical bills retain their own charges. */
+export function estimatedEnergyCharge(units: number, household: Household): number {
+  let remaining = Math.max(0, units);
+  const tiers = [...(household.tariffTiers ?? [])].sort((a, b) => a.upToUnits - b.upToUnits);
+  if (!tiers.length) return remaining * household.tariffRate;
+  let last = 0, cost = 0;
+  for (const tier of tiers) {
+    const width = Math.max(0, tier.upToUnits - last);
+    const amount = Math.min(remaining, width);
+    cost += amount * tier.rate;
+    remaining -= amount;
+    last = tier.upToUnits;
+    if (!remaining) break;
+  }
+  // Above the last configured band, fall back to the household flat rate (also used by the AI backend).
+  return cost + remaining * household.tariffRate;
+}
+
+export function estimatedBillTotal(units: number, household: Household, fixedCharges = 180, taxRate = 0.075): number {
+  return estimatedEnergyCharge(units, household) * (1 + taxRate) + fixedCharges;
+}
+
 
 export const addDays = (d: Date, days: number): Date => {
   const c = new Date(d);
@@ -266,7 +313,7 @@ export function generateDay(
       continue;
     }
     const shape = shapeForCategory(ap.category);
-    const dailyKwh = (ap.ratedWattage * ap.typicalHoursPerDay) / 1000;
+    const dailyKwh = (Math.max(0, ap.ratedWattage) * Math.min(24, Math.max(0, ap.typicalHoursPerDay))) / 1000;
     const dayMult =
       (isWeekend ? (WEEKEND_MULT[ap.category] ?? 1) : 1) *
       seasonMult *
@@ -287,7 +334,6 @@ export function generateDay(
   }
 
   const totalKwh = hourlyKwh.reduce((a, b) => a + b, 0);
-  const avgPowerW = (totalKwh / 24) * 1000;
   // Simulated mains voltage: 230V nominal +/- sag during heavy load hours.
   const eveningPeak = hourlyKwh[19] + hourlyKwh[20];
   const sag = Math.min(9, (eveningPeak / Math.max(totalKwh, 0.001)) * 8);

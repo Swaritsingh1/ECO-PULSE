@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { Logo, DemoBadge } from './common';
 import { useData } from '../context/DataContext';
+import type { Alert } from '../lib/models';
 import { energyService } from '../services/MockEnergyService';
 import { cn } from '../lib/utils';
 import {
@@ -73,7 +74,7 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
               'flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors',
               isActive
                 ? 'bg-forest-700 text-white'
-                : 'text-forest-900/70 hover:bg-forest-100 hover:text-forest-900 dark:text-forest-50/70 dark:hover:bg-forest-900 dark:hover:text-forest-50',
+                : 'text-forest-50/80 hover:bg-white/10 hover:text-white',
             )
           }
         >
@@ -107,6 +108,18 @@ export function AppLayout() {
   const { household, simulatorOn, setSimulatorOn } = useData();
   const [dark, setDark] = useState(() => localStorage.getItem('ecopulse:theme') === 'dark');
   const location = useLocation();
+  const [notifications, setNotifications] = useState<Alert[]>([]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadAlerts = () => {
+      void energyService.getAlerts().then(items => { if (mounted) setNotifications(items); });
+    };
+    loadAlerts();
+    const offData = energyService.onDataChange(loadAlerts);
+    const offSimulator = energyService.onSimulatorTick(loadAlerts);
+    return () => { mounted = false; offData(); offSimulator(); };
+  }, [location.pathname]);
 
   const applyTheme = (next: boolean) => {
     setDark(next);
@@ -164,18 +177,18 @@ export function AppLayout() {
               <DropdownMenuContent align="end" className="w-72">
                 <DropdownMenuLabel>Notifications</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild>
-                  <NavLink to="/insights" className="cursor-pointer">
-                    <Lightbulb className="mr-2 h-4 w-4 text-amber2-600" />
-                    New insights available for your appliances
-                  </NavLink>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <NavLink to="/budgets" className="cursor-pointer">
-                    <Wallet className="mr-2 h-4 w-4 text-forest-600" />
-                    Check your monthly budget usage
-                  </NavLink>
-                </DropdownMenuItem>
+                {notifications.length === 0 ? (
+                  <DropdownMenuItem disabled>No active alerts</DropdownMenuItem>
+                ) : notifications.slice(0, 5).map(alert => (
+                  <DropdownMenuItem asChild key={alert.id}>
+                    <NavLink to={alert.type === 'budget' ? '/budgets' : alert.type === 'voltage' ? '/live' : '/insights'} className="cursor-pointer">
+                      {alert.type === 'budget'
+                        ? <Wallet className="mr-2 h-4 w-4 shrink-0 text-forest-600" />
+                        : <Lightbulb className="mr-2 h-4 w-4 shrink-0 text-amber2-600" />}
+                      <span className="truncate">{alert.title}</span>
+                    </NavLink>
+                  </DropdownMenuItem>
+                ))}
               </DropdownMenuContent>
             </DropdownMenu>
             <Button variant="ghost" size="icon" onClick={() => applyTheme(!dark)} aria-label="Toggle theme">

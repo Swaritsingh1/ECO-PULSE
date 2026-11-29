@@ -7,7 +7,7 @@ import { useData } from '../context/DataContext';
 import { detectBehaviourFindings } from '../lib/insights';
 import type { BehaviourFinding } from '../lib/models';
 import type { GeneratedDay } from '../lib/energy';
-import { formatINR } from '../lib/energy';
+import { formatINR, isoDate } from '../lib/energy';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { cn } from '../lib/utils';
 
@@ -20,7 +20,7 @@ export default function Behaviour() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const dates = await energyService.getDailyTotals(28);
+      const dates = (await energyService.getDailyTotals(29)).filter(d => d.date < isoDate(new Date()));
       const days: GeneratedDay[] = [];
       for (const d of dates) {
         const byAp = await energyService.getHourlyByAppliance(d.date);

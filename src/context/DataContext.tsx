@@ -1,10 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { energyService } from '../services/MockEnergyService';
-import type {
-  Appliance,
-  Household,
-  Room,
-} from '../lib/models';
+import type { Appliance, Household, Room } from '../lib/models';
 
 interface AppData {
   household: Household;
@@ -22,18 +18,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [appliances, setAppliances] = useState<Appliance[]>([]);
   const [simulatorOn, setSimulatorOnState] = useState(energyService.isSimulatorRunning());
-  const [tick, setTick] = useState(0);
+  const [, setRevision] = useState(0);
+
+  const refresh = () => {
+    setHousehold(energyService.getHouseholdSync());
+    void energyService.getRooms().then(setRooms);
+    void energyService.getAppliances().then(setAppliances);
+    setRevision(v => v + 1);
+  };
 
   useEffect(() => {
-    let alive = true;
-    energyService.getRooms().then((r) => alive && setRooms(r));
-    energyService.getAppliances().then((a) => alive && setAppliances(a));
-    return () => {
-      alive = false;
-    };
-  }, [tick]);
-
-  const refresh = () => setTick((t) => t + 1);
+    // Writes on any page update shared settings/appliances immediately.
+    const unsubscribe = energyService.onDataChange(() => {
+      setHousehold(energyService.getHouseholdSync());
+      void energyService.getRooms().then(setRooms);
+      void energyService.getAppliances().then(setAppliances);
+      setRevision(v => v + 1);
+    });
+    void energyService.getRooms().then(setRooms);
+    void energyService.getAppliances().then(setAppliances);
+    return unsubscribe;
+  }, []);
 
   const setSimulatorOn = (on: boolean) => {
     if (on) energyService.startSimulator();

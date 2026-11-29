@@ -17,7 +17,7 @@ export default function LiveMonitor() {
   const [windowH, setWindowH] = useState(6);
   const [reading, setReading] = useState<EnergyReading | null>(null);
   const [series, setSeries] = useState<{ t: string; w: number }[]>([]);
-  const [tick, setTick] = useState(0);
+  const [currentApplianceW, setCurrentApplianceW] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let alive = true;
@@ -25,6 +25,8 @@ export default function LiveMonitor() {
       const r = await energyService.getCurrentReadings();
       if (!alive) return;
       setReading(r);
+      setDayHourly(await energyService.getHourlyTotal(isoDate(new Date())));
+      setCurrentApplianceW(await energyService.getCurrentPowerByAppliance());
       setSeries((prev) => [...prev.slice(-59), { t: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }), w: r.power }]);
     };
     load();
@@ -35,25 +37,16 @@ export default function LiveMonitor() {
       unsub();
       clearInterval(iv);
     };
-  }, [tick]);
-
-  const history = useMemo(async () => {
-    const today = isoDate(new Date());
-    const hourly = await energyService.getHourlyTotal(today);
-    return hourly;
-  }, [tick]);
+  }, [appliances, simulatorOn]);
 
   const [dayHourly, setDayHourly] = useState<number[]>([]);
-  useEffect(() => {
-    energyService.getHourlyTotal(isoDate(new Date())).then(setDayHourly);
-  }, [tick]);
 
   const windowData = useMemo(() => {
     const nowH = new Date().getHours();
     const startH = Math.max(0, nowH - windowH + 1);
     return dayHourly.slice(startH, nowH + 1).map((kwh, i) => ({
       label: `${startH + i}:00`,
-      w: (kwh * 1000),
+      w: (kwh * 1000) / (startH+i === nowH ? Math.max(0.01, (new Date().getMinutes()*60+new Date().getSeconds())/3600) : 1),
     }));
   }, [dayHourly, windowH]);
 
@@ -61,15 +54,14 @@ export default function LiveMonitor() {
     return appliances
       .filter((ap) => ap.enabled)
       .map((ap) => {
-        const avgW = (ap.ratedWattage * ap.typicalHoursPerDay) / 24;
         return {
           ...ap,
-          estPowerW: ap.hasDedicatedChannel ? avgW : avgW * 0.9,
+          estPowerW: currentApplianceW[ap.id] ?? 0,
           roomName: rooms.find((r) => r.id === ap.roomId)?.name ?? '—',
         };
       })
       .sort((a, b) => b.estPowerW - a.estPowerW);
-  }, [appliances, rooms]);
+  }, [appliances, rooms, currentApplianceW]);
 
   const todayKwh = dayHourly.reduce((a, b) => a + b, 0);
 
@@ -157,7 +149,7 @@ export default function LiveMonitor() {
                   <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                     <div
                       className="h-full rounded-full bg-forest-600"
-                      style={{ width: `${Math.min(100, (ap.estPowerW / byAppliance[0].estPowerW) * 100)}%` }}
+                      style={{ width: `${Math.min(100, (ap.estPowerW / Math.max(1, byAppliance[0].estPowerW)) * 100)}%` }}
                     />
                   </div>
                 </div>
@@ -174,10 +166,10 @@ export default function LiveMonitor() {
           <SectionCard title="Energy flow" description="Electricity input → household → rooms → top appliances">
             <div className="space-y-1.5 py-1">
               <FlowRow label="Electricity input (mains)" value={reading ? formatW(reading.power) : '—'} level={0} />
-              <FlowRow label="Household total" value={reading ? formatW(reading.power * 0.97) : '—'} level={1} />
+              <FlowRow label="Household total" value={reading ? formatW(reading.power) : '—'} level={1} />
               {rooms.slice(0, 5).map((r) => {
                 const roomAppliances = appliances.filter((ap) => ap.roomId === r.id && ap.enabled);
-                const w = roomAppliances.reduce((s, ap) => s + (ap.ratedWattage * ap.typicalHoursPerDay) / 24, 0);
+                const w = roomAppliances.reduce((s, ap) => s + (currentApplianceW[ap.id] ?? 0), 0);
                 return <FlowRow key={r.id} label={r.name} value={formatW(w)} level={2} />;
               })}
             </div>

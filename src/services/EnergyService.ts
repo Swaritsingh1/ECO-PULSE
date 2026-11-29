@@ -30,6 +30,24 @@ export interface OverviewSnapshot {
   scoreBreakdown: { label: string; points: number; maxPoints: number; detail: string }[];
 }
 
+export interface HistoricalComparison {
+  date: string;
+  todayKwh: number;
+  baselineKwh: number;
+  changePct: number | null;
+  previousDays: number;
+  rolling7Kwh: number | null;
+  rolling30Kwh: number | null;
+  weekToDateKwh: number | null;
+  weekBaselineKwh: number | null;
+  weekChangePct: number | null;
+  previousWeeks: number;
+  monthToDateKwh: number | null;
+  monthBaselineKwh: number | null;
+  monthChangePct: number | null;
+  previousMonths: number;
+}
+
 export type ChartGranularity = 'hourly' | 'daily' | 'weekly' | 'monthly';
 
 export interface EnergyService {
@@ -51,12 +69,23 @@ export interface EnergyService {
 
   // readings
   getHourlyByAppliance(date: string): Promise<Record<string, number[]>>;
+  getCurrentPowerByAppliance(): Promise<Record<string, number>>;
+  getGeneratedDay(date: string): Promise<import('../lib/energy').GeneratedDay | null>;
+  getDemoScenario(): 'normal' | 'high' | 'low';
+  setDemoScenario(scenario: 'normal' | 'high' | 'low'): Promise<void>;
   getHourlyTotal(date: string): Promise<number[]>;
   getDailyTotals(days: number): Promise<{ date: string; kwh: number }[]>;
   getWeeklyTotals(weeks: number): Promise<{ label: string; kwh: number }[]>;
   getMonthlyTotals(months: number): Promise<{ label: string; kwh: number }[]>;
   getCurrentReadings(): Promise<EnergyReading>;
   getHeatmap(rangeDays: number): Promise<{ date: string; hour: number; kwh: number }[]>;
+  getHistoricalComparison(): Promise<HistoricalComparison>;
+  setHistoricalDailyTotal(date: string, kwh: number): Promise<void>;
+  removeHistoricalOverride(date: string): Promise<void>;
+  removeHistoricalRecord(date: string): Promise<void>;
+  restoreHistoricalRecord(date: string): Promise<void>;
+  getRemovedHistoricalDates(): Promise<string[]>;
+  getHistoricalOverrides(): Promise<{ date: string; kwh: number }[]>;
 
   // budgets
   getBudgets(): Promise<Budget[]>;
@@ -92,4 +121,5 @@ export interface EnergyService {
   stopSimulator(): void;
   isSimulatorRunning(): boolean;
   onSimulatorTick(cb: () => void): () => void;
+  onDataChange(cb: () => void): () => void;
 }

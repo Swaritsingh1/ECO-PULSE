@@ -4,7 +4,7 @@ import { PageHeader, SectionCard, StatCard, EmptyState } from '../components/sha
 import { DemoBadge, SourceBadge } from '../components/common';
 import { energyService } from '../services/MockEnergyService';
 import { useData } from '../context/DataContext';
-import { formatINR, formatKwh } from '../lib/energy';
+import { formatINR, formatKwh, isoDate } from '../lib/energy';
 import { detectPhantomLoads, type PhantomScanRow } from '../lib/insights';
 import type { GeneratedDay } from '../lib/energy';
 import { cn } from '../lib/utils';
@@ -29,7 +29,7 @@ export default function Phantom() {
   useEffect(() => {
     let alive = true;
     (async () => {
-      const dates = await energyService.getDailyTotals(14);
+      const dates = (await energyService.getDailyTotals(15)).filter(d => d.date < isoDate(new Date()));
       const days: GeneratedDay[] = [];
       for (const d of dates) {
         const byAp = await energyService.getHourlyByAppliance(d.date);

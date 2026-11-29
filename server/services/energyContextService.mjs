@@ -12,6 +12,19 @@ export function normalizeDemoSnapshot(raw) {
   }
   if (JSON.stringify(raw).length > 75000) throw new Error('Demo data is too large.');
   const h = raw.household && typeof raw.household === 'object' ? raw.household : {};
+  const currentDate = date(raw.currentDate) || '';
+  const c = raw.comparison && typeof raw.comparison === 'object' ? raw.comparison : {};
+  const comparison = date(c.date) ? {
+    date:c.date, todayKwh:bounded(c.todayKwh,0,100000), baselineKwh:bounded(c.baselineKwh,0,100000),
+    changePct: typeof c.changePct === 'number' && Number.isFinite(c.changePct) && Math.abs(c.changePct) < 100000 ? c.changePct : null,
+    previousDays:bounded(c.previousDays,0,366), rolling7Kwh:bounded(c.rolling7Kwh,0,100000), rolling30Kwh:bounded(c.rolling30Kwh,0,100000),
+    weekToDateKwh:bounded(c.weekToDateKwh,0,100000), weekBaselineKwh:bounded(c.weekBaselineKwh,0,100000),
+    weekChangePct: typeof c.weekChangePct === 'number' && Number.isFinite(c.weekChangePct) && Math.abs(c.weekChangePct) < 100000 ? c.weekChangePct : null,
+    previousWeeks:bounded(c.previousWeeks,0,52),
+    monthToDateKwh:bounded(c.monthToDateKwh,0,100000), monthBaselineKwh:bounded(c.monthBaselineKwh,0,100000),
+    monthChangePct: typeof c.monthChangePct === 'number' && Number.isFinite(c.monthChangePct) && Math.abs(c.monthChangePct) < 100000 ? c.monthChangePct : null,
+    previousMonths:bounded(c.previousMonths,0,24)
+  } : null;
   const household = {
     tariffRate: bounded(h.tariffRate, 0, 1000),
     tariffCurrency: ['INR', 'USD', 'EUR', 'GBP'].includes(h.tariffCurrency) ? h.tariffCurrency : 'INR',
@@ -53,7 +66,7 @@ export function normalizeDemoSnapshot(raw) {
   } : null);
   const alerts = arr(raw.alerts, 10, a => a && str(a.title) ? { title: str(a.title, 100), type: str(a.type, 25), severity: str(a.severity, 15), message: str(a.message, 180) } : null);
   const devices = arr(raw.devices, 20, d => d && str(d.name) ? { name: str(d.name), type: str(d.type, 40), status: str(d.status, 15) } : null);
-  return { mode: 'demo', daily, weekly, monthly, household, appliances: arr(raw.appliances, 50, appliance), current, bills, budgets, alerts, devices };
+  return { mode: 'demo', currentDate, comparison, daily, weekly, monthly, household, appliances: arr(raw.appliances, 50, appliance), current, bills, budgets, alerts, devices };
 }
 
 export const DATA_MODE = 'demo';

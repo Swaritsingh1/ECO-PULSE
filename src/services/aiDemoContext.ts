@@ -17,10 +17,11 @@ export async function buildAiDemoSnapshot(question: string, history: ChatMessage
 
   const household = await energyService.getHousehold();
   const data: {
-    mode: 'demo'; household: object; daily?: unknown[]; weekly?: unknown[]; monthly?: unknown[]; appliances?: unknown[];
+    mode: 'demo'; currentDate: string; comparison?: object; household: object; daily?: unknown[]; weekly?: unknown[]; monthly?: unknown[]; appliances?: unknown[];
     current?: object; bills?: unknown[]; budgets?: unknown[]; alerts?: unknown[]; devices?: unknown[];
   } = {
     mode: 'demo',
+    currentDate: isoDate(new Date()),
     household: {
       tariffRate: household.tariffRate, tariffCurrency: household.tariffCurrency,
       tariffTiers: household.tariffTiers, monthlyBudget: household.monthlyBudget,
@@ -33,6 +34,7 @@ export async function buildAiDemoSnapshot(question: string, history: ChatMessage
       energyService.getDailyTotals(61), energyService.getWeeklyTotals(4), energyService.getMonthlyTotals(3),
     ]);
     data.daily = daily;
+    data.comparison = await energyService.getHistoricalComparison();
     data.weekly = weekly;
     data.monthly = monthly;
   }
@@ -46,11 +48,11 @@ export async function buildAiDemoSnapshot(question: string, history: ChatMessage
       id:a.id, name:a.name, category:a.category, enabled:a.enabled, source:a.source,
       ratedWattage:a.ratedWattage, typicalHoursPerDay:a.typicalHoursPerDay,
       todayKwh:total(a.id,29,30), yesterdayKwh:total(a.id,28,29),
-      last7Kwh:total(a.id,23,30), previous7Kwh:total(a.id,16,23),
+      last7Kwh:total(a.id,22,29), previous7Kwh:total(a.id,15,22),
       last30Kwh:total(a.id,0,30),
       night7Kwh:hourly.slice(23).reduce((s,row)=>s+[0,1,2,3,4,23].reduce((v,h)=>v+(row[a.id]?.[h]??0),0),0),
     }));
-    // Today's simulated full-day readings are generated for the whole 24h in the current MockEnergyService.
+    // Today's readings contain only elapsed hours, and weekly comparisons use completed days.
   }
   if (wantCurrent) {
     const reading = await energyService.getCurrentReadings();
